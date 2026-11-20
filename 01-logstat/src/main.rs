@@ -1,5 +1,46 @@
-fn main() {
-    let res = logstat::kv::parse_kv("speed=42");
-    let top = logstat::words::top_words("a a a a a b b c c c d", 2);
-    println!("{res:?}, top {top:?}");
+use std::io::{self, BufReader, Read};
+use std::fs::File;
+
+use clap::Parser;
+use logstat::parse::LogLevel;
+use logstat::stats::Stats;
+
+#[derive(Parser, Debug)]
+#[command(version, about, long_about = None)]
+struct Args {
+    /// Input file path or - for stdin
+    file: String,
+
+    /// Number of top modules
+    #[arg(short, long, default_value_t = 5)]
+    top: u32,
+
+    #[arg(short, long, value_enum)]
+    level: LogLevel,
+
+    /// Include only this interested module
+    #[arg(short, long)]
+    module: Option<String>,
+}
+
+fn main() -> std::process::ExitCode {
+    let args = Args::parse();
+    let mut buf = String::new();
+    let input = if args.file.is_empty() || (args.file == "-") {
+        io::stdin().read_to_string(&mut buf)
+    } else {
+        match File::open(&args.file) {
+            Ok(file) => {
+                let mut br = BufReader::new(file);
+                br.read_to_string(&mut buf)
+            }
+            Err(_) => return std::process::ExitCode::FAILURE 
+        }
+    };
+    if input.is_err() {
+        return std::process::ExitCode::FAILURE 
+    }
+    let stats = Stats::collect(&args.file, args.top, &buf);
+    println!("{stats}");
+    std::process::ExitCode::SUCCESS
 }
