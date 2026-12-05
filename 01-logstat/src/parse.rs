@@ -36,7 +36,6 @@ impl <'a> LogLine<'a> {
 
 pub enum LineError {
     NotEnoughValues,
-    EmptyLine,
     BadLevel(String),
     NoLevel,
     BadModuleName,
@@ -44,30 +43,26 @@ pub enum LineError {
 }
 
 impl LineError {
-    pub fn reason(&self, line_num: u32) -> String {
+    pub fn reason(&self, line_num: usize) -> String {
         match self {
             LineError::BadLevel(s) => {
-                format!("  line {line_num}: unknown level \"{s}\"\n")
+                format!("line {line_num}: unknown level \"{s}\"")
             }
             LineError::BadModuleName => {
-                format!("  line {line_num}: module must be in [brackets]\n")
+                format!("line {line_num}: module must be in [brackets]")
             }
-            LineError::NoLevel => format!("line {line_num}: missing level\n"),
+            LineError::NoLevel => format!("line {line_num}: missing level"),
             LineError::NotEnoughValues => {
-                format!("  line {line_num}: not enough values in line\n")
+                format!("line {line_num}: not enough values in line")
             }
             LineError::ModuleNameIsEmpty => {
-                format!("  line {line_num}: module name is empty\n")
+                format!("line {line_num}: module name is empty")
             }
-            LineError::EmptyLine => String::from("EmptyLine")
         }
     }
 }
 
 pub(crate) fn parse_line(line: &str) -> Result<LogLine<'_>, LineError> {
-    if line.is_empty() {
-        return Err(LineError::EmptyLine)
-    }
     let (timestamp, rest) = take_start(line).ok_or(LineError::NotEnoughValues)?;
     let (level, rest) = take_start(rest).ok_or(LineError::NotEnoughValues)?;
     let (module, message) = take_start(rest).ok_or(LineError::NotEnoughValues)?;

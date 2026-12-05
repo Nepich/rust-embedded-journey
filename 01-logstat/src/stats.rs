@@ -1,8 +1,12 @@
 use std::{collections::BTreeMap, fmt::Display};
 
+
+const MAX_BAD_LINES: usize = 5;
+
+
 use crate::{
     kv::parse_kv,
-    parse::{LineError, LogLevel, parse_line},
+    parse::{LineError, parse_line},
 };
 
 #[derive(Clone, Debug)]
@@ -18,7 +22,7 @@ pub struct Stats<'a> {
     file: &'a str,
     time_start: Option<&'a str>,
     time_end: Option<&'a str>,
-    levels: BTreeMap<LogLevel, u32>,
+    levels: [u8; 5],
     modules: BTreeMap<&'a str, u32>,
     top: String,
     keys: BTreeMap<&'a str, KeyStat>,
@@ -35,22 +39,22 @@ impl<'a> Stats<'a> {
         statistic.file = file;
         for line in lines.split_terminator('\n') {
             lines_count += 1;
+            if line.trim().is_empty() {
+                continue
+            }
             statistic.total += 1;
             match parse_line(line.trim()) {
                 Ok(log_line) => {
                     if statistic.time_start.is_none_or(|s| log_line.timestamp() < s) {statistic.time_start = Some(log_line.timestamp())};
                     if statistic.time_end.is_none_or(|s| log_line.timestamp() > s) {statistic.time_end = Some(log_line.timestamp())};
-                    *statistic.levels.entry(log_line.level()).or_insert(0) += 1;
+                    statistic.levels[log_line.level() as usize] += 1;
                     *statistic.modules.entry(log_line.module()).or_insert(0) += 1;
                     statistic.parse_message(log_line.message());
                     statistic.parsed += 1;
                 }
                 Err(e) => {
-                    if statistic.bad_lines.len() < n as usize {
-                        match e {
-                            LineError::EmptyLine => continue,
-                            _ => statistic.bad_lines.push((lines_count, e))
-                        }
+                    if statistic.bad_lines.len() < MAX_BAD_LINES as usize {
+                        statistic.bad_lines.push((lines_count, e))
                     }
                     statistic.malformed += 1;
                 }
@@ -117,36 +121,11 @@ impl Display for Stats<'_> {
             self.time_end.unwrap_or("default")
         )?;
         writeln!(f,"Levels:")?;
-        writeln!(f,"  TRACE {}", 
-            match self.levels.get(&LogLevel::TRACE) {
-                Some(v) => *v,
-                None => 0,
-            }
-        )?;
-        writeln!(f,"  DEBUG {}", 
-            match self.levels.get(&LogLevel::DEBUG) {
-                Some(v) => *v,
-                None => 0,
-            }
-        )?;
-        writeln!(f,"  INFO {}", 
-            match self.levels.get(&LogLevel::INFO) {
-                Some(v) => *v,
-                None => 0,
-            }
-        )?;
-        writeln!(f,"  WARN {}", 
-            match self.levels.get(&LogLevel::WARN) {
-                Some(v) => *v,
-                None => 0,
-            }
-        )?;
-        writeln!(f,"  ERROR {}\n", 
-            match self.levels.get(&LogLevel::ERROR) {
-                Some(v) => *v,
-                None => 0,
-            }
-        )?;
+        writeln!(f,"  TRACE {}", self.levels[0])?;
+        writeln!(f,"  DEBUG {}", self.levels[1])?;
+        writeln!(f,"  INFO {}", self.levels[2])?;
+        writeln!(f,"  WARN {}", self.levels[3])?;
+        writeln!(f,"  ERROR {}\n", self.levels[4])?;
         writeln!(f,"Top modules:")?;
         writeln!(f,"{}", self.top)?;
         writeln!(f,"Numeric fields:")?;
@@ -171,14 +150,10 @@ impl Display for Stats<'_> {
                 res
             },
         )?;
-        writeln!(f,"Malformed lines (first {}):", self.bad_lines.len())?;
-        writeln!(f,"{}", {
-            let mut res = String::with_capacity(self.bad_lines.len());
-            for (line_num, err) in &self.bad_lines {
-                res.push_str(err.reason(*line_num as u32).as_str())
-            };
-            res
-        })?;
+        writeln!(f,"Malformed lines (first {}):", MAX_BAD_LINES)?;
+        for (line_num, err) in self.bad_lines.iter() {
+            writeln!(f, "  {}", err.reason(*line_num).as_str())?
+        };
         Ok(())
     }
 }
