@@ -2,11 +2,11 @@ use clap::ValueEnum;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, ValueEnum, Hash)]
 pub enum LogLevel {
-    TRACE,
-    DEBUG,
-    INFO,
-    WARN,
-    ERROR,
+    TRACE = 0,
+    DEBUG = 1,
+    INFO = 2,
+    WARN = 3,
+    ERROR = 4,
 }
 
 pub struct LogLine<'a> {
@@ -36,13 +36,38 @@ impl <'a> LogLine<'a> {
 
 pub enum LineError {
     NotEnoughValues,
+    EmptyLine,
     BadLevel(String),
     NoLevel,
     BadModuleName,
     ModuleNameIsEmpty
 }
 
+impl LineError {
+    pub fn reason(&self, line_num: u32) -> String {
+        match self {
+            LineError::BadLevel(s) => {
+                format!("  line {line_num}: unknown level \"{s}\"\n")
+            }
+            LineError::BadModuleName => {
+                format!("  line {line_num}: module must be in [brackets]\n")
+            }
+            LineError::NoLevel => format!("line {line_num}: missing level\n"),
+            LineError::NotEnoughValues => {
+                format!("  line {line_num}: not enough values in line\n")
+            }
+            LineError::ModuleNameIsEmpty => {
+                format!("  line {line_num}: module name is empty\n")
+            }
+            LineError::EmptyLine => String::from("EmptyLine")
+        }
+    }
+}
+
 pub(crate) fn parse_line(line: &str) -> Result<LogLine<'_>, LineError> {
+    if line.is_empty() {
+        return Err(LineError::EmptyLine)
+    }
     let (timestamp, rest) = take_start(line).ok_or(LineError::NotEnoughValues)?;
     let (level, rest) = take_start(rest).ok_or(LineError::NotEnoughValues)?;
     let (module, message) = take_start(rest).ok_or(LineError::NotEnoughValues)?;

@@ -1,29 +1,31 @@
-use std::{collections::HashMap, fmt::Display};
+use std::{collections::BTreeMap, fmt::Display};
 
 use crate::{
     kv::parse_kv,
     parse::{LineError, LogLevel, parse_line},
 };
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct KeyStat {
     count: u32,
     min: i32,
     max: i32,
-    mean: f64,
+    total_sum: f64,
 }
 
 #[derive(Default)]
 pub struct Stats<'a> {
     file: &'a str,
-    time_start: &'a str,
-    time_end: &'a str,
-    levels: HashMap<LogLevel, u32>,
-    modules: HashMap<&'a str, u32>,
+    time_start: Option<&'a str>,
+    time_end: Option<&'a str>,
+    levels: BTreeMap<LogLevel, u32>,
+    modules: BTreeMap<&'a str, u32>,
     top: String,
-    keys: HashMap<&'a str, KeyStat>,
-    lines: HashMap<&'a str, u32>,
-    bad_lines: Vec<String>,
+    keys: BTreeMap<&'a str, KeyStat>,
+    bad_lines: Vec<(usize, LineError)>,
+    total: u32,
+    parsed: u32,
+    malformed: u32
 }
 
 impl<'a> Stats<'a> {
@@ -33,38 +35,24 @@ impl<'a> Stats<'a> {
         statistic.file = file;
         for line in lines.split_terminator('\n') {
             lines_count += 1;
-            *statistic.lines.entry("total").or_insert(0) += 1;
+            statistic.total += 1;
             match parse_line(line.trim()) {
                 Ok(log_line) => {
-                    if statistic.time_start <= log_line.timestamp() {
-                        statistic.time_start = log_line.timestamp();
-                    } else if statistic.time_end >= log_line.timestamp() {
-                        statistic.time_end = log_line.timestamp();
-                    }
+                    if statistic.time_start.is_none_or(|s| log_line.timestamp() < s) {statistic.time_start = Some(log_line.timestamp())};
+                    if statistic.time_end.is_none_or(|s| log_line.timestamp() > s) {statistic.time_end = Some(log_line.timestamp())};
                     *statistic.levels.entry(log_line.level()).or_insert(0) += 1;
                     *statistic.modules.entry(log_line.module()).or_insert(0) += 1;
                     statistic.parse_message(log_line.message());
-                    *statistic.lines.entry("parsed").or_insert(0) += 1;
+                    statistic.parsed += 1;
                 }
                 Err(e) => {
-                    if statistic.bad_lines.len() < 6 {
-                        statistic.bad_lines.push(match e {
-                            LineError::BadLevel(s) => {
-                                format!("line {lines_count}: unknown level \"{s}\"\n")
-                            }
-                            LineError::BadModuleName => {
-                                format!("line {lines_count}: module must be in [brackets]\n")
-                            }
-                            LineError::NoLevel => format!("line {lines_count}: missing level\n"),
-                            LineError::NotEnoughValues => {
-                                format!("line {lines_count}: not enough values in line\n")
-                            }
-                            LineError::ModuleNameIsEmpty => {
-                                format!("line {lines_count}: module name is empty\n")
-                            }
-                        });
-                        *statistic.lines.entry("malformed").or_insert(0) += 1;
+                    if statistic.bad_lines.len() < n as usize {
+                        match e {
+                            LineError::EmptyLine => continue,
+                            _ => statistic.bad_lines.push((lines_count, e))
+                        }
                     }
+                    statistic.malformed += 1;
                 }
             }
         }
@@ -84,13 +72,13 @@ impl<'a> Stats<'a> {
                         } else if v > ks.max {
                             ks.max = v;
                         }
-                        ks.mean = f64::from(ks.max + ks.min) / 2.0;
+                        ks.total_sum += f64::from(v);
                     })
                     .or_insert(KeyStat {
                         count: 1,
                         min: v,
                         max: v,
-                        mean: f64::from(v),
+                        total_sum: f64::from(v),
                     });
             }
         }
@@ -118,66 +106,52 @@ impl<'a> Stats<'a> {
 
 impl Display for Stats<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "
-            File: {}
-            Lines: {} total {} parsed {} malformed
-            Time range: {}..{}
-
-            Levels:
-              TRACE {}
-              DEBUG {}
-              INFO  {}
-              WARN  {}
-              ERROR {}
-
-            Top modules:
-              {}
-
-            Numeric fields:
-              key    count    min    max    mean
-              {}
-            
-            Malformed lines (first 5):
-              {}
-            ",
-            self.file,
-            match self.lines.get("total") {
-                Some(v) => *v,
-                None => 0,
-            },
-            match self.lines.get("parsed") {
-                Some(v) => *v,
-                None => 0,
-            },
-            match self.lines.get("malformed") {
-                Some(v) => *v,
-                None => 0,
-            },
-            self.time_start,
-            self.time_end,
+        writeln!(f,"File: {}", self.file)?;
+        writeln!(f,"Lines: {} total {} parsed {} malformed",             
+            self.total,
+            self.parsed,
+            self.malformed
+        )?;
+        writeln!(f,"Time range: {}..{}\n",
+            self.time_start.unwrap_or("default"),
+            self.time_end.unwrap_or("default")
+        )?;
+        writeln!(f,"Levels:")?;
+        writeln!(f,"  TRACE {}", 
             match self.levels.get(&LogLevel::TRACE) {
                 Some(v) => *v,
                 None => 0,
-            },
+            }
+        )?;
+        writeln!(f,"  DEBUG {}", 
             match self.levels.get(&LogLevel::DEBUG) {
                 Some(v) => *v,
                 None => 0,
-            },
+            }
+        )?;
+        writeln!(f,"  INFO {}", 
             match self.levels.get(&LogLevel::INFO) {
                 Some(v) => *v,
                 None => 0,
-            },
+            }
+        )?;
+        writeln!(f,"  WARN {}", 
             match self.levels.get(&LogLevel::WARN) {
                 Some(v) => *v,
                 None => 0,
-            },
+            }
+        )?;
+        writeln!(f,"  ERROR {}\n", 
             match self.levels.get(&LogLevel::ERROR) {
                 Some(v) => *v,
                 None => 0,
-            },
-            self.top,
+            }
+        )?;
+        writeln!(f,"Top modules:")?;
+        writeln!(f,"{}", self.top)?;
+        writeln!(f,"Numeric fields:")?;
+        writeln!(f,"  {:<12}{:>6}{:>8}{:>8}{:>10}", "key", "count", "min", "max", "total_sum")?;
+        writeln!(f,"{}", 
             {
                 let mut res = String::new();
                 let kvs = self
@@ -188,15 +162,23 @@ impl Display for Stats<'_> {
                 for k in kvs {
                     res.push_str(
                         format!(
-                            "  {}    {}    {}    {}    {}\n",
-                            k.0, k.1.count, k.1.min, k.1.max, k.1.mean
+                            "  {:<12}{:>6}{:>8}{:>8}{:>10.2}\n",
+                            k.0, k.1.count, k.1.min, k.1.max, k.1.total_sum / f64::from(k.1.count)
                         )
                         .as_str(),
                     );
                 }
                 res
             },
-            { self.bad_lines.concat() }
-        )
+        )?;
+        writeln!(f,"Malformed lines (first {}):", self.bad_lines.len())?;
+        writeln!(f,"{}", {
+            let mut res = String::with_capacity(self.bad_lines.len());
+            for (line_num, err) in &self.bad_lines {
+                res.push_str(err.reason(*line_num as u32).as_str())
+            };
+            res
+        })?;
+        Ok(())
     }
 }
