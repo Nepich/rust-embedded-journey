@@ -13,10 +13,10 @@ pub struct LogLine<'a> {
     timestamp: &'a str,
     level: LogLevel,
     module: &'a str,
-    message: &'a str
+    message: &'a str,
 }
 
-impl <'a> LogLine<'a> {
+impl<'a> LogLine<'a> {
     pub(crate) fn timestamp(&self) -> &'a str {
         self.timestamp
     }
@@ -39,7 +39,7 @@ pub enum LineError {
     BadLevel(String),
     NoLevel,
     BadModuleName,
-    ModuleNameIsEmpty
+    ModuleNameIsEmpty,
 }
 
 impl LineError {
@@ -73,30 +73,33 @@ pub(crate) fn parse_line(line: &str) -> Result<LogLine<'_>, LineError> {
         "WARN" => LogLevel::WARN,
         "ERROR" => LogLevel::ERROR,
         "" => return Err(LineError::NoLevel),
-        _ => return Err(LineError::BadLevel(level.to_string()))
+        _ => return Err(LineError::BadLevel(level.to_string())),
     };
     if !(module.starts_with('[') & module.ends_with(']')) {
-        return Err(LineError::BadModuleName)
-    } else if module.trim_start_matches('[').trim_end_matches(']').is_empty() {
-        return Err(LineError::ModuleNameIsEmpty)
+        return Err(LineError::BadModuleName);
+    } else if module
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .is_empty()
+    {
+        return Err(LineError::ModuleNameIsEmpty);
     }
 
-    Ok(LogLine { 
-        timestamp, 
-        level: log_level, 
+    Ok(LogLine {
+        timestamp,
+        level: log_level,
         module: module.trim_start_matches('[').trim_end_matches(']'),
-        message
-        }
-    )
+        message,
+    })
 }
 
 fn take_start(s: &str) -> Option<(&str, &str)> {
     let s = s.trim_start();
     if s.is_empty() {
-        return None
+        return None;
     }
     if let Some(end) = s.find(char::is_whitespace).or(Some(s.len())) {
-        return Some((&s[..end], &s[end..]))
+        return Some((&s[..end], &s[end..]));
     }
     None
 }
