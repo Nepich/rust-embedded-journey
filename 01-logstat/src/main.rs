@@ -34,7 +34,10 @@ fn main() -> std::process::ExitCode {
                 let mut br = BufReader::new(file);
                 br.read_to_string(&mut buf)
             }
-            Err(_) => return std::process::ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("logstat: {}: {e}", args.file);
+                return std::process::ExitCode::FAILURE;
+            }
         }
     };
     if input.is_err() {

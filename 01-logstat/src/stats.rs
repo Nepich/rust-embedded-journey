@@ -8,11 +8,31 @@ use crate::{
 };
 
 #[derive(Clone, Debug)]
-pub struct KeyStat {
+pub(crate) struct KeyStat {
     count: u32,
     min: i32,
     max: i32,
-    mean: f64,
+    sum: f64,
+}
+
+/// Структура фильтрации 
+/// `min_level` с типом опциональным `LogLevel` - фильтрация по уровню логов
+/// `module` с типом опциональным `&'f str>` - фильтрация по названию модуля
+/// 
+/// # Errors
+/// - [`KvError::NoEquals`] — нет символа `=`
+/// - [`KvError::EmptyKey`] — ключ пустой
+/// - [`KvError::BadValue`] — значение не парсится как `i32`
+pub struct Filter<'f> {
+    pub min_level: Option<LogLevel>,
+    pub module: Option<&'f str>,
+}
+
+impl Filter<'_> {
+    fn matches(&self, line: &LogLine) -> bool {
+        self.min_level.is_none_or(|min| line.level() >= min)
+            && self.module.is_none_or(|m| line.module() == m)
+    }
 }
 
 #[derive(Default)]
@@ -28,18 +48,6 @@ pub struct Stats<'a> {
     total: u32,
     parsed: u32,
     malformed: u32,
-}
-
-pub struct Filter<'f> {
-    pub min_level: Option<LogLevel>,
-    pub module: Option<&'f str>,
-}
-
-impl Filter<'_> {
-    fn matches(&self, line: &LogLine) -> bool {
-        self.min_level.is_none_or(|min| line.level() >= min)
-            && self.module.is_none_or(|m| line.module() == m)
-    }
 }
 
 impl<'a> Stats<'a> {
@@ -96,13 +104,13 @@ impl<'a> Stats<'a> {
                         } else if v > ks.max {
                             ks.max = v;
                         }
-                        ks.mean += f64::from(v);
+                        ks.sum += f64::from(v);
                     })
                     .or_insert(KeyStat {
                         count: 1,
                         min: v,
                         max: v,
-                        mean: f64::from(v),
+                        sum: f64::from(v),
                     });
             }
         }
@@ -125,7 +133,7 @@ impl Display for Stats<'_> {
         writeln!(f, "File: {}", self.file)?;
         writeln!(
             f,
-            "Lines: {} total {} parsed {} malformed",
+            "Lines: {} total {} matched {} malformed",
             self.total, self.parsed, self.malformed
         )?;
         writeln!(
@@ -159,7 +167,7 @@ impl Display for Stats<'_> {
                         k.1.count,
                         k.1.min,
                         k.1.max,
-                        k.1.mean / f64::from(k.1.count)
+                        k.1.sum / f64::from(k.1.count)
                     )
                     .as_str(),
                 );
@@ -171,5 +179,88 @@ impl Display for Stats<'_> {
             writeln!(f, "  {}", err.reason(*line_num).as_str())?
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    #[test]
+    fn test_collect_ok() {
+        let data = "
+            2026-11-05T14:03:12.481Z INFO  [motor] start speed=0
+            2026-11-05T14:03:12.501Z DEBUG [imu] sample ax=12 ay=-3 az=1002
+        ";
+        let stat = Stats::collect("some_file", 3, data, &Filter {
+            min_level: None,
+            module: None,
+        });
+        assert_eq!(stat.parsed, 2);
+        assert_eq!(stat.modules.len(), 2);
+    }
+
+    #[test]
+    fn test_collect_top_modules_num() {
+        let data = "
+            2026-11-05T14:03:12.481Z INFO  [motor] start speed=0
+            2026-11-05T14:03:12.501Z DEBUG [imu] sample ax=12 ay=-3 az=1002
+        ";
+        let stat = Stats::collect("some_file", 1, data, &Filter {
+            min_level: None,
+            module: None,
+        });
+        assert_eq!(stat.top.trim().split("\n").collect::<Vec<&str>>().len(), 1)
+    }
+
+    #[test]
+    fn test_collect_nalformed_empty_lines_pass() {
+        let data = "
+            2026-11-05T14:03:12.481Z INFO  [motor] start speed=0
+
+            
+            2026-11-05T14:03:12.501Z DEBUG [imu] sample ax=12 ay=-3 az=1002
+        ";
+        let stat = Stats::collect("some_file", 1, data, &Filter {
+            min_level: None,
+            module: None,
+        });
+        assert_eq!(stat.malformed, 0)
+    }
+
+    #[test]
+    fn stats_format() {
+        let data = "
+            2026-11-05T14:03:12.481Z INFO  [motor] start speed=0
+            2026-11-05T14:03:12.501Z DEBUG [imu] sample ax=12 ay=-3 az=1002
+        ";
+        let stats = Stats::collect("some_file", 2, data, &Filter {
+            min_level: None,
+            module: None,
+        });
+        assert_eq!(stats.to_string(), "File: some_file
+Lines: 2 total 2 matched 0 malformed
+Time range: 2026-11-05T14:03:12.481Z..2026-11-05T14:03:12.501Z
+
+Levels:
+  TRACE    0
+  DEBUG    1
+  INFO     1
+  WARN     0
+  ERROR    0
+
+Top modules:
+  imu            1
+  motor          1
+
+Numeric fields:
+  key          count     min     max      mean
+  ax               1      12      12     12.00
+  ay               1      -3      -3     -3.00
+  az               1    1002    1002   1002.00
+  speed            1       0       0      0.00
+
+Malformed lines (first 5):
+")
     }
 }
