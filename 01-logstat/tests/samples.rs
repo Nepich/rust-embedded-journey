@@ -1,10 +1,8 @@
 #[cfg(test)]
 mod tests {
-    use std::{os::linux::raw::stat, process::Command};
+    use std::process::Command;
     use logstat::stats::{Filter, Stats};
 
-    const SAMPLE: &str = include_str!("data/sample.log");
-    
     #[test]
     fn missing_file_exits_with_1_and_reports_to_stderr() {
         let out = Command::new(env!("CARGO_BIN_EXE_logstat"))
@@ -39,7 +37,7 @@ mod tests {
         garbage line without structure
         2026-11-05T14:03:14.000Z INFO motor no brackets
         2026-11-05T14:03:14.100Z INFO  [] empty module";
-        let stats = Stats::collect(SAMPLE, 5, lines, &Filter{min_level: None, module: None});
+        let stats = Stats::collect("data/sample.log", 5, lines, &Filter{min_level: None, module: None});
         assert_eq!(stats.total(), 10);
         assert_eq!(stats.parsed(), 6);
         assert_eq!(stats.malformed(), 4)
