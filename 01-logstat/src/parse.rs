@@ -145,7 +145,9 @@ mod tests {
     #[test]
     fn parse_line_many_whitespaces() {
         assert_eq!(
-            parse_line("2026-11-05T14:03:12.481Z                                INFO [motor] start speed=0"),
+            parse_line(
+                "2026-11-05T14:03:12.481Z                                INFO [motor] start speed=0"
+            ),
             Ok(LogLine {
                 timestamp: "2026-11-05T14:03:12.481Z",
                 level: LogLevel::INFO,
@@ -154,7 +156,7 @@ mod tests {
             })
         )
     }
-    
+
     #[test]
     fn parse_line_bad_module() {
         assert_eq!(

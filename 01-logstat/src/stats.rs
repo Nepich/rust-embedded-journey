@@ -62,7 +62,7 @@ impl<'a> Stats<'a> {
     pub fn malformed(&self) -> u32 {
         self.malformed
     }
-    
+
     pub fn collect(file: &'a str, n: u32, lines: &'a str, filter: &Filter<'_>) -> Self {
         let mut statistic = Self::default();
         let mut lines_count = 0;
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(stat.modules, check);
         assert_eq!(stat.malformed, 1)
     }
-    
+
     #[test]
     fn test_collect_nalformed_empty_lines_pass() {
         let data = "
