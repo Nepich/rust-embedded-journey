@@ -1,70 +1,90 @@
-use std::{collections::HashMap, fmt::Display};
+use std::{collections::BTreeMap, fmt::Display};
+
+const MAX_BAD_LINES: usize = 5;
 
 use crate::{
     kv::parse_kv,
-    parse::{LineError, LogLevel, parse_line},
+    parse::{LineError, LogLevel, LogLine, parse_line},
 };
 
-#[derive(Clone)]
-pub struct KeyStat {
+#[derive(Clone, Debug)]
+pub(crate) struct KeyStat {
     count: u32,
     min: i32,
     max: i32,
-    mean: f64,
+    sum: f64,
+}
+
+/// Структура фильтрации 
+/// `min_level` с типом опциональным `LogLevel` - фильтрация по уровню логов
+/// `module` с типом опциональным `&'f str>` - фильтрация по названию модуля
+/// 
+/// # Errors
+/// - [`KvError::NoEquals`] — нет символа `=`
+/// - [`KvError::EmptyKey`] — ключ пустой
+/// - [`KvError::BadValue`] — значение не парсится как `i32`
+pub struct Filter<'f> {
+    pub min_level: Option<LogLevel>,
+    pub module: Option<&'f str>,
+}
+
+impl Filter<'_> {
+    fn matches(&self, line: &LogLine) -> bool {
+        self.min_level.is_none_or(|min| line.level() >= min)
+            && self.module.is_none_or(|m| line.module() == m)
+    }
 }
 
 #[derive(Default)]
 pub struct Stats<'a> {
     file: &'a str,
-    time_start: &'a str,
-    time_end: &'a str,
-    levels: HashMap<LogLevel, u32>,
-    modules: HashMap<&'a str, u32>,
+    time_start: Option<&'a str>,
+    time_end: Option<&'a str>,
+    levels: [u32; 5],
+    modules: BTreeMap<&'a str, u32>,
     top: String,
-    keys: HashMap<&'a str, KeyStat>,
-    lines: HashMap<&'a str, u32>,
-    bad_lines: Vec<String>,
+    keys: BTreeMap<&'a str, KeyStat>,
+    bad_lines: Vec<(usize, LineError)>,
+    total: u32,
+    parsed: u32,
+    malformed: u32,
 }
 
 impl<'a> Stats<'a> {
-    pub fn collect(file: &'a str, n: u32, lines: &'a str) -> Self {
+    pub fn collect(file: &'a str, n: u32, lines: &'a str, filter: &Filter<'_>) -> Self {
         let mut statistic = Self::default();
         let mut lines_count = 0;
         statistic.file = file;
         for line in lines.split_terminator('\n') {
             lines_count += 1;
-            *statistic.lines.entry("total").or_insert(0) += 1;
+            if line.trim().is_empty() {
+                continue;
+            }
+            statistic.total += 1;
             match parse_line(line.trim()) {
                 Ok(log_line) => {
-                    if statistic.time_start <= log_line.timestamp() {
-                        statistic.time_start = log_line.timestamp();
-                    } else if statistic.time_end >= log_line.timestamp() {
-                        statistic.time_end = log_line.timestamp();
+                    if !filter.matches(&log_line) {
+                        continue;
                     }
-                    *statistic.levels.entry(log_line.level()).or_insert(0) += 1;
+                    if statistic
+                        .time_start
+                        .is_none_or(|s| log_line.timestamp() < s)
+                    {
+                        statistic.time_start = Some(log_line.timestamp())
+                    };
+                    if statistic.time_end.is_none_or(|s| log_line.timestamp() > s) {
+                        statistic.time_end = Some(log_line.timestamp())
+                    };
+                    statistic.levels[log_line.level() as usize] += 1;
                     *statistic.modules.entry(log_line.module()).or_insert(0) += 1;
                     statistic.parse_message(log_line.message());
-                    *statistic.lines.entry("parsed").or_insert(0) += 1;
+                    statistic.parsed += 1;
                 }
                 Err(e) => {
-                    if statistic.bad_lines.len() < 6 {
-                        statistic.bad_lines.push(match e {
-                            LineError::BadLevel(s) => {
-                                format!("line {lines_count}: unknown level \"{s}\"\n")
-                            }
-                            LineError::BadModuleName => {
-                                format!("line {lines_count}: module must be in [brackets]\n")
-                            }
-                            LineError::NoLevel => format!("line {lines_count}: missing level\n"),
-                            LineError::NotEnoughValues => {
-                                format!("line {lines_count}: not enough values in line\n")
-                            }
-                            LineError::ModuleNameIsEmpty => {
-                                format!("line {lines_count}: module name is empty\n")
-                            }
-                        });
-                        *statistic.lines.entry("malformed").or_insert(0) += 1;
+                    if statistic.bad_lines.len() < MAX_BAD_LINES {
+                        statistic.bad_lines.push((lines_count, e))
                     }
+                    statistic.malformed += 1;
                 }
             }
         }
@@ -84,13 +104,13 @@ impl<'a> Stats<'a> {
                         } else if v > ks.max {
                             ks.max = v;
                         }
-                        ks.mean = f64::from(ks.max + ks.min) / 2.0;
+                        ks.sum += f64::from(v);
                     })
                     .or_insert(KeyStat {
                         count: 1,
                         min: v,
                         max: v,
-                        mean: f64::from(v),
+                        sum: f64::from(v),
                     });
             }
         }
@@ -98,19 +118,11 @@ impl<'a> Stats<'a> {
 
     fn top_modules(&self, n: u32) -> String {
         let mut res = String::new();
-        let mut kvs = self
-            .modules
-            .clone()
-            .into_iter()
-            .collect::<Vec<(&str, u32)>>();
-        kvs.sort_by_key(|a| a.1);
-        let length = if kvs.len() > n as usize {
-            n as usize
-        } else {
-            kvs.len()
-        };
-        for k in &kvs[..length] {
-            res.push_str(format!("  {} {}\n", k.0, k.1).as_str());
+        let mut kvs = self.modules.iter().collect::<Vec<(&&str, &u32)>>();
+        kvs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        kvs.truncate(n as usize);
+        for k in &kvs {
+            res.push_str(format!("  {:<8}{:>8}\n", k.0, k.1).as_str());
         }
         res
     }
@@ -118,85 +130,137 @@ impl<'a> Stats<'a> {
 
 impl Display for Stats<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
+        writeln!(f, "File: {}", self.file)?;
+        writeln!(
             f,
-            "
-            File: {}
-            Lines: {} total {} parsed {} malformed
-            Time range: {}..{}
+            "Lines: {} total {} matched {} malformed",
+            self.total, self.parsed, self.malformed
+        )?;
+        writeln!(
+            f,
+            "Time range: {}..{}\n",
+            self.time_start.unwrap_or("-"),
+            self.time_end.unwrap_or("-")
+        )?;
+        writeln!(f, "Levels:")?;
+        writeln!(f, "  TRACE{:>5}", self.levels[0])?;
+        writeln!(f, "  DEBUG{:>5}", self.levels[1])?;
+        writeln!(f, "  INFO{:>6}", self.levels[2])?;
+        writeln!(f, "  WARN{:>6}", self.levels[3])?;
+        writeln!(f, "  ERROR{:>5}\n", self.levels[4])?;
+        writeln!(f, "Top modules:")?;
+        writeln!(f, "{}", self.top)?;
+        writeln!(f, "Numeric fields:")?;
+        writeln!(
+            f,
+            "  {:<12}{:>6}{:>8}{:>8}{:>10}",
+            "key", "count", "min", "max", "mean"
+        )?;
+        writeln!(f, "{}", {
+            let mut res = String::new();
+            let kvs = self.keys.iter().collect::<Vec<(&&str, &KeyStat)>>();
+            for k in kvs {
+                res.push_str(
+                    format!(
+                        "  {:<12}{:>6}{:>8}{:>8}{:>10.2}\n",
+                        k.0,
+                        k.1.count,
+                        k.1.min,
+                        k.1.max,
+                        k.1.sum / f64::from(k.1.count)
+                    )
+                    .as_str(),
+                );
+            }
+            res
+        },)?;
+        writeln!(f, "Malformed lines (first {}):", MAX_BAD_LINES)?;
+        for (line_num, err) in self.bad_lines.iter() {
+            writeln!(f, "  {}", err.reason(*line_num).as_str())?
+        }
+        Ok(())
+    }
+}
 
-            Levels:
-              TRACE {}
-              DEBUG {}
-              INFO  {}
-              WARN  {}
-              ERROR {}
+#[cfg(test)]
+pub mod tests {
+    use super::*;
 
-            Top modules:
-              {}
+    #[test]
+    fn test_collect_ok() {
+        let data = "
+            2026-11-05T14:03:12.481Z INFO  [motor] start speed=0
+            2026-11-05T14:03:12.501Z DEBUG [imu] sample ax=12 ay=-3 az=1002
+        ";
+        let stat = Stats::collect("some_file", 3, data, &Filter {
+            min_level: None,
+            module: None,
+        });
+        assert_eq!(stat.parsed, 2);
+        assert_eq!(stat.modules.len(), 2);
+    }
 
-            Numeric fields:
-              key    count    min    max    mean
-              {}
+    #[test]
+    fn test_collect_top_modules_num() {
+        let data = "
+            2026-11-05T14:03:12.481Z INFO  [motor] start speed=0
+            2026-11-05T14:03:12.501Z DEBUG [imu] sample ax=12 ay=-3 az=1002
+        ";
+        let stat = Stats::collect("some_file", 1, data, &Filter {
+            min_level: None,
+            module: None,
+        });
+        assert_eq!(stat.top.trim().split("\n").collect::<Vec<&str>>().len(), 1)
+    }
+
+    #[test]
+    fn test_collect_nalformed_empty_lines_pass() {
+        let data = "
+            2026-11-05T14:03:12.481Z INFO  [motor] start speed=0
+
             
-            Malformed lines (first 5):
-              {}
-            ",
-            self.file,
-            match self.lines.get("total") {
-                Some(v) => *v,
-                None => 0,
-            },
-            match self.lines.get("parsed") {
-                Some(v) => *v,
-                None => 0,
-            },
-            match self.lines.get("malformed") {
-                Some(v) => *v,
-                None => 0,
-            },
-            self.time_start,
-            self.time_end,
-            match self.levels.get(&LogLevel::TRACE) {
-                Some(v) => *v,
-                None => 0,
-            },
-            match self.levels.get(&LogLevel::DEBUG) {
-                Some(v) => *v,
-                None => 0,
-            },
-            match self.levels.get(&LogLevel::INFO) {
-                Some(v) => *v,
-                None => 0,
-            },
-            match self.levels.get(&LogLevel::WARN) {
-                Some(v) => *v,
-                None => 0,
-            },
-            match self.levels.get(&LogLevel::ERROR) {
-                Some(v) => *v,
-                None => 0,
-            },
-            self.top,
-            {
-                let mut res = String::new();
-                let kvs = self
-                    .keys
-                    .clone()
-                    .into_iter()
-                    .collect::<Vec<(&str, KeyStat)>>();
-                for k in kvs {
-                    res.push_str(
-                        format!(
-                            "  {}    {}    {}    {}    {}\n",
-                            k.0, k.1.count, k.1.min, k.1.max, k.1.mean
-                        )
-                        .as_str(),
-                    );
-                }
-                res
-            },
-            { self.bad_lines.concat() }
-        )
+            2026-11-05T14:03:12.501Z DEBUG [imu] sample ax=12 ay=-3 az=1002
+        ";
+        let stat = Stats::collect("some_file", 1, data, &Filter {
+            min_level: None,
+            module: None,
+        });
+        assert_eq!(stat.malformed, 0)
+    }
+
+    #[test]
+    fn stats_format() {
+        let data = "
+            2026-11-05T14:03:12.481Z INFO  [motor] start speed=0
+            2026-11-05T14:03:12.501Z DEBUG [imu] sample ax=12 ay=-3 az=1002
+        ";
+        let stats = Stats::collect("some_file", 2, data, &Filter {
+            min_level: None,
+            module: None,
+        });
+        assert_eq!(stats.to_string(), "File: some_file
+Lines: 2 total 2 matched 0 malformed
+Time range: 2026-11-05T14:03:12.481Z..2026-11-05T14:03:12.501Z
+
+Levels:
+  TRACE    0
+  DEBUG    1
+  INFO     1
+  WARN     0
+  ERROR    0
+
+Top modules:
+  imu            1
+  motor          1
+
+Numeric fields:
+  key          count     min     max      mean
+  ax               1      12      12     12.00
+  ay               1      -3      -3     -3.00
+  az               1    1002    1002   1002.00
+  speed            1       0       0      0.00
+
+Malformed lines (first 5):
+")
     }
 }

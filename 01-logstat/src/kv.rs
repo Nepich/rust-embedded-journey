@@ -50,7 +50,7 @@ mod tests {
 
     #[test]
     fn negative_value() {
-        assert_eq!(parse_kv("x=-1"), Err(KvError::BadValue("-1".to_string())));
+        assert_eq!(parse_kv("x=-1"), Ok(("x", -1)));
     }
 
     #[test]
