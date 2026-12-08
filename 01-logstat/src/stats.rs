@@ -15,10 +15,10 @@ pub(crate) struct KeyStat {
     sum: f64,
 }
 
-/// Структура фильтрации 
+/// Структура фильтрации
 /// `min_level` с типом опциональным `LogLevel` - фильтрация по уровню логов
 /// `module` с типом опциональным `&'f str>` - фильтрация по названию модуля
-/// 
+///
 /// # Errors
 /// - [`KvError::NoEquals`] — нет символа `=`
 /// - [`KvError::EmptyKey`] — ключ пустой
@@ -51,6 +51,18 @@ pub struct Stats<'a> {
 }
 
 impl<'a> Stats<'a> {
+    pub fn total(&self) -> u32 {
+        self.total
+    }
+
+    pub fn parsed(&self) -> u32 {
+        self.parsed
+    }
+
+    pub fn malformed(&self) -> u32 {
+        self.malformed
+    }
+    
     pub fn collect(file: &'a str, n: u32, lines: &'a str, filter: &Filter<'_>) -> Self {
         let mut statistic = Self::default();
         let mut lines_count = 0;
@@ -119,7 +131,7 @@ impl<'a> Stats<'a> {
     fn top_modules(&self, n: u32) -> String {
         let mut res = String::new();
         let mut kvs = self.modules.iter().collect::<Vec<(&&str, &u32)>>();
-        kvs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        kvs.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
         kvs.truncate(n as usize);
         for k in &kvs {
             res.push_str(format!("  {:<8}{:>8}\n", k.0, k.1).as_str());
@@ -183,7 +195,7 @@ impl Display for Stats<'_> {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
 
     #[test]
@@ -192,10 +204,15 @@ pub mod tests {
             2026-11-05T14:03:12.481Z INFO  [motor] start speed=0
             2026-11-05T14:03:12.501Z DEBUG [imu] sample ax=12 ay=-3 az=1002
         ";
-        let stat = Stats::collect("some_file", 3, data, &Filter {
-            min_level: None,
-            module: None,
-        });
+        let stat = Stats::collect(
+            "some_file",
+            3,
+            data,
+            &Filter {
+                min_level: None,
+                module: None,
+            },
+        );
         assert_eq!(stat.parsed, 2);
         assert_eq!(stat.modules.len(), 2);
     }
@@ -206,13 +223,69 @@ pub mod tests {
             2026-11-05T14:03:12.481Z INFO  [motor] start speed=0
             2026-11-05T14:03:12.501Z DEBUG [imu] sample ax=12 ay=-3 az=1002
         ";
-        let stat = Stats::collect("some_file", 1, data, &Filter {
-            min_level: None,
-            module: None,
-        });
-        assert_eq!(stat.top.trim().split("\n").collect::<Vec<&str>>().len(), 1)
+        let stat = Stats::collect(
+            "some_file",
+            1,
+            data,
+            &Filter {
+                min_level: None,
+                module: None,
+            },
+        );
+        assert_eq!(stat.top.trim().lines().collect::<Vec<&str>>().len(), 1)
     }
 
+    #[test]
+    fn test_collect_filter_level() {
+        let data = "
+            2026-11-05T14:03:12.481Z INFO  [motor] start speed=0
+            2026-11-05T14:03:12.501Z DEBUG [imu] sample ax=12 ay=-3 az=1002
+            2026-11-05T14:03:12.520Z INFO  [motor] set speed=42 current=310
+            2026-11-05T14:03:13.002Z WARN  [battery] low voltage_mv=6810
+            2026-11-05T14:03:13.400Z ERROR [i2c] nack addr=104
+            2026-11-05T14:03:13.410Z INFO  [motor] set speed=55 current=402
+            2026-11-05T14:03:13.411Z FATAL [motor] boom
+        ";
+        let stat = Stats::collect(
+            "some_file",
+            1,
+            data,
+            &Filter {
+                min_level: Some(LogLevel::ERROR),
+                module: None,
+            },
+        );
+        assert_eq!(stat.parsed, 1);
+        assert_eq!(stat.malformed, 1)
+    }
+
+    #[test]
+    fn test_collect_filter_module() {
+        let data = "
+            2026-11-05T14:03:12.481Z INFO  [motor] start speed=0
+            2026-11-05T14:03:12.501Z DEBUG [imu] sample ax=12 ay=-3 az=1002
+            2026-11-05T14:03:12.520Z INFO  [motor] set speed=42 current=310
+            2026-11-05T14:03:13.002Z WARN  [battery] low voltage_mv=6810
+            2026-11-05T14:03:13.400Z ERROR [i2c] nack addr=104
+            2026-11-05T14:03:13.410Z INFO  [motor] set speed=55 current=402
+            2026-11-05T14:03:13.411Z FATAL [motor] boom
+        ";
+        let stat = Stats::collect(
+            "some_file",
+            1,
+            data,
+            &Filter {
+                min_level: None,
+                module: Some("imu"),
+            },
+        );
+        assert_eq!(stat.parsed, 1);
+        let mut check = BTreeMap::new();
+        check.insert("imu", 1);
+        assert_eq!(stat.modules, check);
+        assert_eq!(stat.malformed, 1)
+    }
+    
     #[test]
     fn test_collect_nalformed_empty_lines_pass() {
         let data = "
@@ -221,10 +294,15 @@ pub mod tests {
             
             2026-11-05T14:03:12.501Z DEBUG [imu] sample ax=12 ay=-3 az=1002
         ";
-        let stat = Stats::collect("some_file", 1, data, &Filter {
-            min_level: None,
-            module: None,
-        });
+        let stat = Stats::collect(
+            "some_file",
+            1,
+            data,
+            &Filter {
+                min_level: None,
+                module: None,
+            },
+        );
         assert_eq!(stat.malformed, 0)
     }
 
@@ -234,11 +312,18 @@ pub mod tests {
             2026-11-05T14:03:12.481Z INFO  [motor] start speed=0
             2026-11-05T14:03:12.501Z DEBUG [imu] sample ax=12 ay=-3 az=1002
         ";
-        let stats = Stats::collect("some_file", 2, data, &Filter {
-            min_level: None,
-            module: None,
-        });
-        assert_eq!(stats.to_string(), "File: some_file
+        let stats = Stats::collect(
+            "some_file",
+            2,
+            data,
+            &Filter {
+                min_level: None,
+                module: None,
+            },
+        );
+        assert_eq!(
+            stats.to_string(),
+            "File: some_file
 Lines: 2 total 2 matched 0 malformed
 Time range: 2026-11-05T14:03:12.481Z..2026-11-05T14:03:12.501Z
 
@@ -261,6 +346,7 @@ Numeric fields:
   speed            1       0       0      0.00
 
 Malformed lines (first 5):
-")
+"
+        )
     }
 }

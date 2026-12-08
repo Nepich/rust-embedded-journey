@@ -1,5 +1,4 @@
-use std::fs::File;
-use std::io::{self, BufReader, Read};
+use std::io::{self, Read};
 
 use clap::Parser;
 use logstat::parse::LogLevel;
@@ -25,24 +24,19 @@ struct Args {
 
 fn main() -> std::process::ExitCode {
     let args = Args::parse();
-    let mut buf = String::new();
-    let input = if args.file.is_empty() || (args.file == "-") {
-        io::stdin().read_to_string(&mut buf)
+    let input = if args.file == "-" {
+        let mut buf = String::new();
+        io::stdin().read_to_string(&mut buf).map(|_| buf)
     } else {
-        match File::open(&args.file) {
-            Ok(file) => {
-                let mut br = BufReader::new(file);
-                br.read_to_string(&mut buf)
-            }
-            Err(e) => {
-                eprintln!("logstat: {}: {e}", args.file);
-                return std::process::ExitCode::FAILURE;
-            }
+        std::fs::read_to_string(&args.file)
+    };
+    let buf = match input {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("logstat: {}: {e}", args.file);
+            return std::process::ExitCode::FAILURE;
         }
     };
-    if input.is_err() {
-        return std::process::ExitCode::FAILURE;
-    }
     let stats = Stats::collect(
         &args.file,
         args.top,

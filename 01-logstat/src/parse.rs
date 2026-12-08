@@ -65,7 +65,6 @@ impl LineError {
 pub(crate) fn parse_line(line: &str) -> Result<LogLine<'_>, LineError> {
     let (timestamp, rest) = take_start(line).ok_or(LineError::NotEnoughValues)?;
     let (level, rest) = take_start(rest).ok_or(LineError::NotEnoughValues)?;
-    let (module, message) = take_start(rest).ok_or(LineError::NotEnoughValues)?;
     let log_level = match level {
         "DEBUG" => LogLevel::DEBUG,
         "TRACE" => LogLevel::TRACE,
@@ -74,6 +73,7 @@ pub(crate) fn parse_line(line: &str) -> Result<LogLine<'_>, LineError> {
         "ERROR" => LogLevel::ERROR,
         _ => return Err(LineError::BadLevel(level.to_string())),
     };
+    let (module, message) = take_start(rest).ok_or(LineError::NotEnoughValues)?;
     let Some(name) = module.strip_prefix('[').and_then(|m| m.strip_suffix(']')) else {
         return Err(LineError::BadModuleName);
     };
@@ -99,9 +99,9 @@ fn take_start(s: &str) -> Option<(&str, &str)> {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
 
-use super::*;
+    use super::*;
 
     #[test]
     fn take_start_some() {
@@ -116,39 +116,57 @@ use super::*;
     #[test]
     fn parse_line_ok() {
         assert_eq!(
-            parse_line("2026-11-05T14:03:12.481Z INFO  [motor] start speed=0"), 
-            Ok(
-                LogLine {
-                    timestamp: "2026-11-05T14:03:12.481Z",
-                    level: LogLevel::INFO,
-                    module: "motor",
-                    message: " start speed=0"
-                }
-            )
+            parse_line("2026-11-05T14:03:12.481Z INFO  [motor] start speed=0"),
+            Ok(LogLine {
+                timestamp: "2026-11-05T14:03:12.481Z",
+                level: LogLevel::INFO,
+                module: "motor",
+                message: " start speed=0"
+            })
         )
     }
 
     #[test]
     fn parse_line_bad_level() {
         assert_eq!(
-            parse_line("2026-11-05T14:03:12.481Z  [motor] start speed=0"), 
-            Err(LineError::BadLevel("[motor]".to_string())
-            )
+            parse_line("2026-11-05T14:03:12.481Z  [motor] start speed=0"),
+            Err(LineError::BadLevel("[motor]".to_string()))
         )
     }
 
     #[test]
-    fn parse_line_bad_module() {
+    fn parse_line_unknown_level() {
         assert_eq!(
-            parse_line("2026-11-05T14:03:12.481Z INFO motor] start speed=0"), 
-            Err(LineError::BadModuleName)
+            parse_line("2026-11-05T14:03:12.481Z FATAL [motor] start speed=0"),
+            Err(LineError::BadLevel("FATAL".to_string()))
+        )
+    }
+
+    #[test]
+    fn parse_line_many_whitespaces() {
+        assert_eq!(
+            parse_line("2026-11-05T14:03:12.481Z                                INFO [motor] start speed=0"),
+            Ok(LogLine {
+                timestamp: "2026-11-05T14:03:12.481Z",
+                level: LogLevel::INFO,
+                module: "motor",
+                message: " start speed=0"
+            })
         )
     }
     
     #[test]
+    fn parse_line_bad_module() {
+        assert_eq!(
+            parse_line("2026-11-05T14:03:12.481Z INFO motor] start speed=0"),
+            Err(LineError::BadModuleName)
+        )
+    }
+
+    #[test]
     fn parse_line_empty_module() {
         assert_eq!(
-            parse_line("2026-11-05T14:03:12.481Z INFO [] start speed=0"), 
+            parse_line("2026-11-05T14:03:12.481Z INFO [] start speed=0"),
             Err(LineError::ModuleNameIsEmpty)
         )
     }
@@ -156,8 +174,16 @@ use super::*;
     #[test]
     fn parse_line_not_enough_values() {
         assert_eq!(
-            parse_line("2026-11-05T14:03:12.481Z INFO"), 
+            parse_line("2026-11-05T14:03:12.481Z INFO"),
             Err(LineError::NotEnoughValues)
+        )
+    }
+
+    #[test]
+    fn parse_line_empty_timestamp() {
+        assert_eq!(
+            parse_line("  INFO [motor] start speed=0"),
+            Err(LineError::BadLevel("[motor]".to_string()))
         )
     }
 }
