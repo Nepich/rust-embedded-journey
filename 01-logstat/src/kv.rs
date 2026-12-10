@@ -1,3 +1,4 @@
+/// Причина ошибки парсинга ключ-значения
 #[derive(Debug, PartialEq)]
 pub enum KvError {
     NoEquals,
@@ -5,7 +6,7 @@ pub enum KvError {
     BadValue(String),
 }
 
-/// Разбирает строку вида `key=value`, где value — `u32`.
+/// Разбирает строку вида `key=value`, где value — `i32`.
 ///
 /// # Errors
 /// - [`KvError::NoEquals`] — нет символа `=`

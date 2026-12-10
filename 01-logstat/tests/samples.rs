@@ -38,8 +38,8 @@ mod tests {
                 module: None,
             },
         );
-        assert_eq!(stats.total(), 10);
-        assert_eq!(stats.parsed(), 6);
+        assert_eq!(stats.total(), 30);
+        assert_eq!(stats.parsed(), 26);
         assert_eq!(stats.malformed(), 4)
     }
 }

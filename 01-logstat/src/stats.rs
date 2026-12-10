@@ -18,11 +18,6 @@ pub(crate) struct KeyStat {
 /// Структура фильтрации
 /// `min_level` с типом опциональным `LogLevel` - фильтрация по уровню логов
 /// `module` с типом опциональным `&'f str>` - фильтрация по названию модуля
-///
-/// # Errors
-/// - [`KvError::NoEquals`] — нет символа `=`
-/// - [`KvError::EmptyKey`] — ключ пустой
-/// - [`KvError::BadValue`] — значение не парсится как `i32`
 pub struct Filter<'f> {
     pub min_level: Option<LogLevel>,
     pub module: Option<&'f str>,
@@ -35,6 +30,7 @@ impl Filter<'_> {
     }
 }
 
+/// Структура аггрегации статистики по логам
 #[derive(Default)]
 pub struct Stats<'a> {
     file: &'a str,
@@ -51,18 +47,22 @@ pub struct Stats<'a> {
 }
 
 impl<'a> Stats<'a> {
+    /// гетер на общее количество строк
     pub fn total(&self) -> u32 {
         self.total
     }
 
+    /// гетер на количество распаршеных строк
     pub fn parsed(&self) -> u32 {
         self.parsed
     }
 
+    /// гетер на количество "побитых" строк
     pub fn malformed(&self) -> u32 {
         self.malformed
     }
 
+    /// основной метод сбора статистики
     pub fn collect(file: &'a str, n: u32, lines: &'a str, filter: &Filter<'_>) -> Self {
         let mut statistic = Self::default();
         let mut lines_count = 0;
@@ -284,6 +284,44 @@ mod tests {
         check.insert("imu", 1);
         assert_eq!(stat.modules, check);
         assert_eq!(stat.malformed, 1)
+    }
+
+    #[test]
+    fn test_collect_mean() {
+        let data = "
+            2026-11-05T14:03:12.481Z INFO  [motor] start speed=0
+            2026-11-05T14:03:12.520Z INFO  [motor] set speed=42 current=310
+            2026-11-05T14:03:13.410Z INFO  [motor] set speed=55 current=402
+        ";
+        let out = Stats::collect(
+            "some_file",
+            1,
+            data,
+            &Filter {
+                min_level: None,
+                module: None,
+            },
+        )
+        .to_string();
+        assert!(out.contains("speed            3       0      55     32.33"));
+    }
+
+    #[test]
+    fn test_collect_double_brackets_module() {
+        let data = "
+            2026-11-05T14:03:12.481Z INFO  [[motor]] start speed=0
+        ";
+        let out = Stats::collect(
+            "some_file",
+            1,
+            data,
+            &Filter {
+                min_level: None,
+                module: None,
+            },
+        )
+        .to_string();
+        assert!(out.contains("[motor]"));
     }
 
     #[test]

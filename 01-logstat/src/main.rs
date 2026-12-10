@@ -14,7 +14,8 @@ struct Args {
     #[arg(short, long, default_value_t = 5)]
     top: u32,
 
-    #[arg(short, long, value_enum)]
+    /// Include only this level and above
+    #[arg(short, long, value_enum, ignore_case = true)]
     level: Option<LogLevel>,
 
     /// Include only this interested module

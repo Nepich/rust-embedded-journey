@@ -1,5 +1,6 @@
 use clap::ValueEnum;
 
+/// Enum уровня логов, порядлок важен тк автоматически устанавливает уровень и сравнивает уровни между собо не по тексту а по u8
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, ValueEnum, Hash)]
 pub enum LogLevel {
     TRACE = 0,
@@ -9,6 +10,7 @@ pub enum LogLevel {
     ERROR = 4,
 }
 
+/// Одна строка логов распаршеная для простоты работы с примитивом
 #[derive(Debug, PartialEq)]
 pub struct LogLine<'a> {
     timestamp: &'a str,
@@ -18,23 +20,28 @@ pub struct LogLine<'a> {
 }
 
 impl<'a> LogLine<'a> {
+    /// гетер на временную метку
     pub(crate) fn timestamp(&self) -> &'a str {
         self.timestamp
     }
 
+    /// гетер на уровень логов
     pub(crate) fn level(&self) -> LogLevel {
         self.level
     }
 
+    /// гетер на модуль
     pub(crate) fn module(&self) -> &'a str {
         self.module
     }
 
+    /// гетер на сщщбщение в строке
     pub(crate) fn message(&self) -> &'a str {
         self.message
     }
 }
 
+/// Причина ошибки парсинга
 #[derive(Debug, PartialEq)]
 pub enum LineError {
     NotEnoughValues,
@@ -44,6 +51,7 @@ pub enum LineError {
 }
 
 impl LineError {
+    /// представление ошибки в человекочитаемом виде
     pub fn reason(&self, line_num: usize) -> String {
         match self {
             LineError::BadLevel(s) => {
@@ -62,6 +70,15 @@ impl LineError {
     }
 }
 
+/// Разбирает линию логов и возвращает `LogLine`
+/// Формат строки должен соответствовать паттерну `timestamp loglevel module operation [..kvs]`
+/// Формат `module` должен соответствовать паттерну [название моделя] при этом [[название модуля]] считается валидным
+///
+/// # Errors
+///  - [`LineError::NotEnoughValues`] - ошибка нехватки части лога
+///  - [`LineError::BadLevel`] - ошибка несоответствия уровня логов доступным
+///  - [`LineError::BadModuleName`] - ошибка неверного написаниия уровня модуля логов
+///  - [`LineError::ModuleNameIsEmpty`] - ошибка пустого названия модуля
 pub(crate) fn parse_line(line: &str) -> Result<LogLine<'_>, LineError> {
     let (timestamp, rest) = take_start(line).ok_or(LineError::NotEnoughValues)?;
     let (level, rest) = take_start(rest).ok_or(LineError::NotEnoughValues)?;
@@ -122,6 +139,24 @@ mod tests {
                 level: LogLevel::INFO,
                 module: "motor",
                 message: " start speed=0"
+            })
+        )
+    }
+
+    #[test]
+    fn parse_line_empty() {
+        assert_eq!(parse_line(""), Err(LineError::NotEnoughValues))
+    }
+
+    #[test]
+    fn parse_line_empty_message() {
+        assert_eq!(
+            parse_line("2026-11-05T14:03:12.481Z INFO [motor]"),
+            Ok(LogLine {
+                timestamp: "2026-11-05T14:03:12.481Z",
+                level: LogLevel::INFO,
+                module: "motor",
+                message: ""
             })
         )
     }
